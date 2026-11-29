@@ -16,6 +16,7 @@ export const GitHub = Rpc.define({
       children: { type: "array", items: object({ name: text, path: text }) },
     })),
     setRoot: method(object({ directory: text }), object({ directory: text })),
+    createDirectory: method(object({ directory: text, name: text }), object({ directory: text })),
     open: method(object({ repo: text, directory: text }), object({ job: text })),
     status: method(object({ job: text }), object({ stage: text, message: text, directory: text })),
   },

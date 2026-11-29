@@ -18,7 +18,7 @@ export function suggestedServer({ current, route, recent, listed, tabs }) {
   return undefined
 }
 
-export async function pickDirectory({ initial, list, select, recover, serverName }) {
+export async function pickDirectory({ initial, list, select, recover, serverName, askName, create, showError }) {
   let path = initial
   let last
   for (;;) {
@@ -32,13 +32,25 @@ export async function pickDirectory({ initial, list, select, recover, serverName
       continue
     }
     const options = []
-    if (page.writable) options.push({ title: "Deze map kiezen", description: page.directory, value: "select" })
+    if (page.writable) options.push(
+      { title: "Deze map kiezen", description: page.directory, value: "select" },
+      { title: "Nieuwe map…", value: "create" },
+    )
     if (page.parent !== page.directory) options.push({ title: "↑ Bovenliggende map", description: page.parent, value: "up" })
     for (const child of page.children) options.push({ title: child.name, value: child.path })
     const choice = await select({ title: `${serverName} — ${page.directory}`, options })
     if (!choice) return
     if (choice === "select") return page.directory
     last = page.directory
+    if (choice === "create") {
+      const name = await askName(page.directory)
+      path = page.directory
+      if (name) {
+        try { path = (await create(page.directory, name)).directory }
+        catch (error) { await showError(error) }
+      }
+      continue
+    }
     path = choice === "up" ? page.parent : choice
   }
 }

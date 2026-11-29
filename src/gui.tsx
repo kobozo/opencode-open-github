@@ -4,6 +4,7 @@ import { GitHub } from "./rpc.js"
 import { pickDirectory, routedServer, suggestedServer } from "./pickers.js"
 
 const title = "Open vanuit GitHub…"
+const sessionTitle = "Nieuwe sessie…"
 
 export default Plugin.define({
   setup(ctx) {
@@ -27,6 +28,9 @@ export default Plugin.define({
       return pickDirectory({
         initial, serverName: ctx.servers.get(id)?.name ?? id,
         list: directory => rpc(id).browse({ directory }),
+        askName: directory => ctx.dialogs.prompt({ title: "Nieuwe map…", description: directory, placeholder: "Mapnaam" }),
+        create: (directory, name) => rpc(id).createDirectory({ directory, name }),
+        showError: error => ctx.dialogs.alert({ title: "Map niet aangemaakt", description: error.message }),
         select: options => ctx.dialogs.select(options),
         recover: error => ctx.dialogs.confirm({
           title: "Servermap niet beschikbaar", description: error.message,
@@ -34,18 +38,38 @@ export default Plugin.define({
         }),
       })
     }
-    async function open(serverID?: string) {
+    async function open(serverID?: string, chooseSource = false) {
       if (busy) return
       busy = true
       try {
         serverID ??= await ctx.dialogs.select({
-          title: "Op welke server?",
+          title: chooseSource ? "Kies een omgeving" : "Op welke server?",
           current: suggestion(),
           options: ctx.servers.list().map(value => ({ value, title: ctx.servers.get(value)?.name ?? value })),
         })
         if (!serverID) return
         const id = serverID
         remember(id)
+        if (chooseSource) {
+          const name = ctx.servers.get(id)?.name ?? id
+          const source = await ctx.dialogs.select({
+            title: `Nieuwe sessie op ${name}`,
+            options: [
+              { value: "folder", title: "Map openen…", description: `Kies een projectmap op ${name}` },
+              { value: "github", title: "GitHub-repo openen…", description: "Open een bestaande clone of kloon via SSH" },
+            ],
+          })
+          if (!source) return
+          if (source === "folder") {
+            const server = ctx.servers.get(id)
+            if (!server?.connected || !server.compatible) {
+              await ctx.dialogs.alert({ title: "Omgeving niet beschikbaar", description: name })
+              return
+            }
+            ctx.layout.project(id, `Map openen op ${name}`)
+            return
+          }
+        }
         let repo
         for (;;) {
           try {
@@ -93,6 +117,19 @@ export default Plugin.define({
       } finally { busy = false }
     }
     ctx.add(Command, { id: "open", title, keywords: "github clone repository project", run: () => open(ctx.sessions.current()?.server.id) })
+    const newSession = () => open(undefined, true)
+    ctx.add(Command, {
+      id: "new-session", title: sessionTitle, description: "Kies een omgeving en open een map of GitHub-repo.",
+      keywords: "new session environment server localhost cloud project folder repository", featured: true, run: newSession,
+    })
+    ctx.add(Slot, () => {
+      const path = ctx.router.path().split("?")[0]
+      if (path !== "/" && path !== "/new-session") return
+      return {
+        at: "window.bottom" as const,
+        render: () => <ctx.ui.Button icon="folder" onClick={newSession}>{sessionTitle}</ctx.ui.Button>,
+      }
+    })
     function Settings() {
       const ui = ctx.ui
       const [manual, setManual] = createSignal<string>()

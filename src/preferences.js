@@ -4,6 +4,22 @@ import { access, link, mkdir, readFile, readdir, realpath, rename, stat, unlink,
 import { dirname, isAbsolute, join } from "node:path"
 import { homedir } from "node:os"
 
+export async function createDirectory(directory, name) {
+  if (!isAbsolute(directory) || !name.trim() || name === "." || name === ".." ||
+      /[/\\\x00-\x1f\x7f]/.test(name) || /^[a-z]:/i.test(name)) {
+    throw new Error("Gebruik één mapnaam, zonder pad, punt of dubbele punt als padcomponent.")
+  }
+  try {
+    const path = join(await realpath(directory), name)
+    await mkdir(path, { recursive: false })
+    return path
+  } catch (error) {
+    if (error.code === "EEXIST") throw new Error("Er bestaat al een map of bestand met deze naam.")
+    if (["EACCES", "EPERM", "EROFS"].includes(error.code)) throw new Error("Geen schrijfrecht in deze map.")
+    throw new Error("De map kon niet worden aangemaakt. Controleer de bovenliggende map en de mapnaam.")
+  }
+}
+
 export async function browse(directory) {
   if (directory && !isAbsolute(directory)) throw new Error("Geef een absoluut serverpad op.")
   const path = await realpath(directory || homedir())

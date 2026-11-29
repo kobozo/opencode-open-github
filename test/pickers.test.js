@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { pickDirectory, routedServer, suggestedServer } from "../src/pickers.js"
-import { browse } from "../src/preferences.js"
+import { browse, createDirectory } from "../src/preferences.js"
 
 test("server suggestion follows host context, keeps the last remote, and does not guess local", () => {
   const local = "sidecar"
@@ -48,4 +48,29 @@ test("directory picker navigates down, up and selects or cancels without typing"
   await assert.rejects(browse("relative"))
   const top = await browse("/")
   assert.equal(top.parent, top.directory)
+})
+
+test("new folder accepts one component, never overwrites and requires explicit selection", async t => {
+  const parent = await realpath(await mkdtemp(join(tmpdir(), "github-create-")))
+  t.after(() => rm(parent, { recursive: true, force: true }))
+  for (const name of [".", "..", "", " ", "/absolute", "a/b", "a\\b", "C:\\path", "\0"]) {
+    await assert.rejects(createDirectory(parent, name))
+  }
+  await writeFile(join(parent, "keep"), "")
+  await assert.rejects(createDirectory(parent, "keep"), /bestaat al/)
+  const pair = await Promise.allSettled([createDirectory(parent, "race"), createDirectory(parent, "race")])
+  assert.deepEqual(pair.map(result => result.status).sort(), ["fulfilled", "rejected"])
+
+  for (const confirm of [false, true]) {
+    const name = `new ${confirm}`
+    const decisions = ["create", confirm ? "select" : undefined]
+    const listed = []
+    const result = await pickDirectory({
+      initial: parent, list: path => { listed.push(path); return browse(path) },
+      select: () => decisions.shift(), askName: () => name,
+      create: async (path, leaf) => ({ directory: await createDirectory(path, leaf) }),
+    })
+    assert.deepEqual(listed, [parent, join(parent, name)])
+    assert.equal(result, confirm ? join(parent, name) : undefined)
+  }
 })
