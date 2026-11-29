@@ -1,0 +1,131 @@
+import { Command, Plugin, SettingsPage, Slot } from "@opencode/plugin/gui"
+import { createResource, createSignal, For } from "solid-js"
+import { GitHub } from "./rpc.js"
+
+const title = "Open vanuit GitHub…"
+
+export default Plugin.define({
+  setup(ctx) {
+    let busy = false
+    function rpc(id: string) {
+      const server = ctx.servers.get(id)
+      if (!server?.connected || !server.compatible) throw new Error("De gekozen server is niet beschikbaar.")
+      return server.client.rpc(GitHub)
+    }
+    async function open(serverID?: string) {
+      if (busy) return
+      busy = true
+      try {
+        serverID ??= await ctx.dialogs.select({
+          title: "Op welke server?",
+          options: ctx.servers.list().map(value => ({ value, title: ctx.servers.get(value)?.name ?? value })),
+        })
+        if (!serverID) return
+        const id = serverID
+        let repo
+        for (;;) {
+          try {
+            if (!repo) {
+              const loading = ctx.toast.show({ variant: "loading", title: "GitHub-repository’s ophalen…", persistent: true })
+              let names
+              try { ({ names } = await rpc(id).catalog({})) } finally { loading.dismiss() }
+              const owner = await ctx.dialogs.select({
+                title: "GitHub-eigenaar of organisatie",
+                options: [...new Set<string>(names.map(name => name.split("/")[0]))].map(value => ({ value, title: value })),
+              })
+              if (!owner) return
+              repo = await ctx.dialogs.select({
+                title: `Repository van ${owner}`,
+                options: names.filter(name => name.startsWith(`${owner}/`)).map(value => ({ value, title: value })),
+              })
+              if (!repo) return
+            }
+            const { directory: usual } = await rpc(id).root({})
+            const directory = usual || await ctx.dialogs.prompt({ title: `Projectmap op ${ctx.servers.get(id)?.name}`, placeholder: "Absoluut pad" })
+            if (!directory) return
+            const [message, setMessage] = createSignal("Bestaande clones zoeken…")
+            const progress = ctx.dialogs.open(() => <ctx.ui.Dialog title={repo}><p role="status">{message()}</p></ctx.ui.Dialog>)
+            let path
+            try {
+              const { job } = await rpc(id).open({ repo, directory })
+              for (;;) {
+                const state = await rpc(id).status({ job })
+                if (state.stage === "failed") throw new Error(state.message)
+                if (state.stage === "done") { path = state.directory; break }
+                setMessage(state.message)
+                await new Promise(resolve => setTimeout(resolve, 400))
+              }
+            } finally { progress.close() }
+            ctx.layout.draft({ server: id, directory: path, prompt: "" })
+            return
+          } catch (error) {
+            const retry = await ctx.dialogs.confirm({
+              title: "Openen mislukt", description: error instanceof Error ? error.message : "Controleer de plugin op de gekozen server.",
+              confirm: "Opnieuw proberen", cancel: "Sluiten",
+            })
+            if (!retry) return
+          }
+        }
+      } finally { busy = false }
+    }
+    ctx.add(Command, { id: "open", title, keywords: "github clone repository project", run: () => open(ctx.sessions.current()?.server.id) })
+    function Settings() {
+      const ui = ctx.ui
+      const ids = ctx.servers.list()
+      const [selected, select] = createSignal(ctx.sessions.current()?.server.id ?? (ids.length === 1 ? ids[0] : ""))
+      const [editing, setEditing] = createSignal(false)
+      const [root, { refetch }] = createResource(selected, async id => {
+        if (!id) return { directory: "" }
+        try { return await rpc(id).root({}) }
+        catch (error) { return { message: error instanceof Error ? error.message : "Servermap niet beschikbaar." } }
+      })
+      const current = () => root()?.directory ?? ""
+      async function edit() {
+        const id = selected()
+        if (!id || editing()) return
+        setEditing(true)
+        try {
+          const directory = await ctx.dialogs.prompt({
+            title: `Standaardmap op ${ctx.servers.get(id)?.name ?? id}`,
+            description: "Absoluut pad van een bestaande, schrijfbare map op deze server.",
+            value: current(),
+          })
+          if (!directory) return
+          await rpc(id).setRoot({ directory })
+          await refetch()
+        } catch (error) {
+          await ctx.dialogs.alert({ title: "Map niet opgeslagen", description: error instanceof Error ? error.message : "Controleer het serverpad." })
+        } finally { setEditing(false) }
+      }
+      return <ui.SettingsLayout title="GitHub-projecten">
+        <ui.SettingsSection>
+          <ui.SettingsRow title="Server">
+            <select aria-label="Server voor GitHub-projecten" disabled={editing()} value={selected()} onChange={e => select(e.currentTarget.value)}>
+              <option value="">Kies een server…</option>
+              <For each={ctx.servers.list()}>{id => <option value={id}>{ctx.servers.get(id)?.name ?? id}</option>}</For>
+            </select>
+          </ui.SettingsRow>
+          <ui.SettingsRow id="github-root" title="Standaardmap voor nieuwe clones"
+            description={!selected() ? "Selecteer eerst een server." : root.loading ? "Laden…" : current() || root()?.message || "Geen standaardmap ingesteld."}>
+            <ui.Button disabled={!selected() || root.loading || editing()} onClick={edit}>Wijzigen…</ui.Button>
+          </ui.SettingsRow>
+          <ui.SettingsRow id="github-open" title="GitHub-repository openen" description="Open een bestaande clone of kloon via SSH op de gekozen server.">
+            <ui.Button icon="github" disabled={!selected() || editing()} onClick={() => open(selected())}>{title}</ui.Button>
+          </ui.SettingsRow>
+        </ui.SettingsSection>
+      </ui.SettingsLayout>
+    }
+    ctx.add(SettingsPage, {
+      id: "github-projecten", title: "GitHub-projecten", icon: "github",
+      entries: [
+        { id: "github-root", title: "Standaardmap voor GitHub-projecten", keywords: "projects projectmap clone folder SSH" },
+        { id: "github-open", title, keywords: "add project repository toevoegen" },
+      ],
+      render: () => <Settings />,
+    })
+    ctx.add(Slot, {
+      at: "session.location.menu",
+      render: props => <ctx.ui.MenuItem icon="github" label={title} onSelect={() => void open(props.session.server.id)} />,
+    })
+  },
+})
