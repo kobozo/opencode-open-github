@@ -1,16 +1,38 @@
 import { Command, Plugin, SettingsPage, Slot } from "@opencode/plugin/gui"
-import { createResource, createSignal, For } from "solid-js"
+import { createEffect, createResource, createSignal, For } from "solid-js"
 import { GitHub } from "./rpc.js"
+import { pickDirectory, routedServer, suggestedServer } from "./pickers.js"
 
 const title = "Open vanuit GitHub…"
 
 export default Plugin.define({
   setup(ctx) {
     let busy = false
+    const [recent, remember] = createSignal<string>()
+    const route = () => routedServer(ctx.router.path(), ctx.servers.list())
+    createEffect(() => {
+      const observed = ctx.sessions.current()?.server.id ?? route()
+      if (observed) remember(observed)
+    })
+    const suggestion = () => suggestedServer({
+      current: ctx.sessions.current()?.server.id, route: route(), recent: recent(),
+      listed: ctx.servers.list(), tabs: ctx.sessions.list().map(tab => tab.server.id),
+    })
     function rpc(id: string) {
       const server = ctx.servers.get(id)
       if (!server?.connected || !server.compatible) throw new Error("De gekozen server is niet beschikbaar.")
       return server.client.rpc(GitHub)
+    }
+    function browse(id: string, initial: string) {
+      return pickDirectory({
+        initial, serverName: ctx.servers.get(id)?.name ?? id,
+        list: directory => rpc(id).browse({ directory }),
+        select: options => ctx.dialogs.select(options),
+        recover: error => ctx.dialogs.confirm({
+          title: "Servermap niet beschikbaar", description: error.message,
+          confirm: "Terug naar een leesbare map", cancel: "Annuleren",
+        }),
+      })
     }
     async function open(serverID?: string) {
       if (busy) return
@@ -18,10 +40,12 @@ export default Plugin.define({
       try {
         serverID ??= await ctx.dialogs.select({
           title: "Op welke server?",
+          current: suggestion(),
           options: ctx.servers.list().map(value => ({ value, title: ctx.servers.get(value)?.name ?? value })),
         })
         if (!serverID) return
         const id = serverID
+        remember(id)
         let repo
         for (;;) {
           try {
@@ -41,7 +65,7 @@ export default Plugin.define({
               if (!repo) return
             }
             const { directory: usual } = await rpc(id).root({})
-            const directory = usual || await ctx.dialogs.prompt({ title: `Projectmap op ${ctx.servers.get(id)?.name}`, placeholder: "Absoluut pad" })
+            const directory = usual || await browse(id, "")
             if (!directory) return
             const [message, setMessage] = createSignal("Bestaande clones zoeken…")
             const progress = ctx.dialogs.open(() => <ctx.ui.Dialog title={repo}><p role="status">{message()}</p></ctx.ui.Dialog>)
@@ -71,8 +95,12 @@ export default Plugin.define({
     ctx.add(Command, { id: "open", title, keywords: "github clone repository project", run: () => open(ctx.sessions.current()?.server.id) })
     function Settings() {
       const ui = ctx.ui
-      const ids = ctx.servers.list()
-      const [selected, select] = createSignal(ctx.sessions.current()?.server.id ?? (ids.length === 1 ? ids[0] : ""))
+      const [manual, setManual] = createSignal<string>()
+      const selected = () => manual() ?? suggestion() ?? ""
+      function select(id: string) {
+        setManual(id)
+        if (id) remember(id)
+      }
       const [editing, setEditing] = createSignal(false)
       const [root, { refetch }] = createResource(selected, async id => {
         if (!id) return { directory: "" }
@@ -85,11 +113,7 @@ export default Plugin.define({
         if (!id || editing()) return
         setEditing(true)
         try {
-          const directory = await ctx.dialogs.prompt({
-            title: `Standaardmap op ${ctx.servers.get(id)?.name ?? id}`,
-            description: "Absoluut pad van een bestaande, schrijfbare map op deze server.",
-            value: current(),
-          })
+          const directory = await browse(id, current())
           if (!directory) return
           await rpc(id).setRoot({ directory })
           await refetch()
@@ -107,7 +131,7 @@ export default Plugin.define({
           </ui.SettingsRow>
           <ui.SettingsRow id="github-root" title="Standaardmap voor nieuwe clones"
             description={!selected() ? "Selecteer eerst een server." : root.loading ? "Laden…" : current() || root()?.message || "Geen standaardmap ingesteld."}>
-            <ui.Button disabled={!selected() || root.loading || editing()} onClick={edit}>Wijzigen…</ui.Button>
+            <ui.Button disabled={!selected() || root.loading || editing()} onClick={edit}>Bladeren…</ui.Button>
           </ui.SettingsRow>
           <ui.SettingsRow id="github-open" title="GitHub-repository openen" description="Open een bestaande clone of kloon via SSH op de gekozen server.">
             <ui.Button icon="github" disabled={!selected() || editing()} onClick={() => open(selected())}>{title}</ui.Button>

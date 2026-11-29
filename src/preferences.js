@@ -1,7 +1,23 @@
 import { randomUUID } from "node:crypto"
 import { constants } from "node:fs"
-import { access, link, mkdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises"
-import { dirname, isAbsolute } from "node:path"
+import { access, link, mkdir, readFile, readdir, realpath, rename, stat, unlink, writeFile } from "node:fs/promises"
+import { dirname, isAbsolute, join } from "node:path"
+import { homedir } from "node:os"
+
+export async function browse(directory) {
+  if (directory && !isAbsolute(directory)) throw new Error("Geef een absoluut serverpad op.")
+  const path = await realpath(directory || homedir())
+  const entries = await readdir(path, { withFileTypes: true })
+  const children = []
+  for (const entry of entries) {
+    const child = join(path, entry.name)
+    if (entry.isDirectory() || (entry.isSymbolicLink() && (await stat(child).catch(() => null))?.isDirectory())) {
+      children.push({ name: entry.name, path: child })
+    }
+  }
+  const writable = await access(path, constants.W_OK | constants.X_OK).then(() => true, () => false)
+  return { directory: path, parent: dirname(path), writable, children: children.sort((a, b) => a.name.localeCompare(b.name)) }
+}
 
 export async function savedRoot(file) {
   try {

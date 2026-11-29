@@ -11,6 +11,10 @@ export const GitHub = Rpc.define({
   methods: {
     catalog: method(empty, object({ names: { type: "array", items: text } })),
     root: method(empty, object({ directory: text })),
+    browse: method(object({ directory: text }), object({
+      directory: text, parent: text, writable: { type: "boolean" },
+      children: { type: "array", items: object({ name: text, path: text }) },
+    })),
     setRoot: method(object({ directory: text }), object({ directory: text })),
     open: method(object({ repo: text, directory: text }), object({ job: text })),
     status: method(object({ job: text }), object({ stage: text, message: text, directory: text })),

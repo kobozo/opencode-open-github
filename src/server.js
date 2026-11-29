@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import { rmdir } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { rootFor, savedRoot, saveRoot } from "./preferences.js"
+import { browse, rootFor, savedRoot, saveRoot } from "./preferences.js"
 import { GitHub } from "./rpc.js"
 import { clone, discover, existing, repositories, reserve, validRepository } from "./repositories.js"
 
@@ -61,6 +61,10 @@ export default Plugin.define({
       async setRoot({ directory }, context) {
         try { return { directory: await saveRoot(preference, directory) } }
         catch (error) { return context.error("failed", error.message, {}) }
+      },
+      async browse({ directory }, context) {
+        try { return await browse(directory) }
+        catch { return context.error("failed", "Deze servermap bestaat niet of is niet leesbaar.", {}) }
       },
       async open({ repo, directory }, context) {
         if (!validRepository(repo)) return context.error("failed", "Ongeldige repository", {})

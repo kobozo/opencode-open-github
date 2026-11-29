@@ -23,4 +23,10 @@ Add the absolute directory printed by `pwd` to the `plugins` array in your OpenC
 
 On each server, install GitHub CLI and sign in with `gh auth login`. Check `gh auth status` and configure SSH access to `git@github.com`, including verifying GitHub's host key; the plugin clones non-interactively. The Desktop bundle is included.
 
-In Desktop, open **Settings > GitHub-projecten**, select the server and set an existing writable project directory. Choose **Open vanuit GitHub...** and select an owner and repository.
+## Choose a server and project folder
+
+From a session's location menu, **Open vanuit GitHub…** uses that session's server. The command palette also uses the active session when available; otherwise it asks which server to use. In **Settings > GitHub-projecten**, check the suggested server or select one explicitly. With no clear server context, the selection stays empty.
+
+Select **Bladeren…** to browse folders on the selected server. Open a subfolder or use **↑ Bovenliggende map** to go up. Select **Deze map kiezen** in an existing writable folder to save it as that server's default for new clones. Cancelling leaves the default unchanged.
+
+Choose **Open vanuit GitHub…**, then pick the GitHub owner and repository. If no project folder is saved or detected, the same folder browser opens.
